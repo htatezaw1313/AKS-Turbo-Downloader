@@ -16,11 +16,16 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import com.yausername.aria2c.Aria2c
+import com.yausername.ffmpeg.FFmpeg
+import com.yausername.youtubedl_android.YoutubeDL
 import org.json.JSONObject
 
 class MainActivity : AppCompatActivity() {
 
     private lateinit var webView: WebView
+    @Volatile private var enginesReady = false
+    private var pendingSharedUrl: String? = null
 
     private val notifPermLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -38,13 +43,26 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
+        handleIncomingIntent(intent)
+
         webView = WebView(this).apply {
             setBackgroundColor(0xFF0A0C12.toInt())
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
             settings.mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
             addJavascriptInterface(Bridge(), "TurboBridge")
-            webViewClient = WebViewClient()
+            webViewClient = object : WebViewClient() {
+                override fun onPageFinished(view: WebView?, url: String?) {
+                    super.onPageFinished(view, url)
+                    if (enginesReady) {
+                        evalJs("window.onEngineStatus && window.onEngineStatus('ready', 'yt-dlp + FFmpeg + aria2c Ready ✓');")
+                    }
+                    pendingSharedUrl?.let { shared ->
+                        pendingSharedUrl = null
+                        evalJs("window.onSharedUrl && window.onSharedUrl(${JSONObject.quote(shared)});")
+                    }
+                }
+            }
         }
 
         val root = FrameLayout(this).apply {
@@ -63,6 +81,40 @@ class MainActivity : AppCompatActivity() {
         }
 
         webView.loadUrl("file:///android_asset/index.html")
+        initEnginesAsync()
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        handleIncomingIntent(intent)
+        pendingSharedUrl?.let { shared ->
+            pendingSharedUrl = null
+            evalJs("window.onSharedUrl && window.onSharedUrl(${JSONObject.quote(shared)});")
+        }
+    }
+
+    private fun handleIncomingIntent(intent: Intent?) {
+        if (intent?.action == Intent.ACTION_SEND && intent.type == "text/plain") {
+            val txt = intent.getStringExtra(Intent.EXTRA_TEXT)
+            if (!txt.isNullOrBlank()) {
+                pendingSharedUrl = txt.trim()
+            }
+        }
+    }
+
+    private fun initEnginesAsync() {
+        Thread {
+            try {
+                YoutubeDL.getInstance().init(applicationContext)
+                FFmpeg.getInstance().init(applicationContext)
+                Aria2c.getInstance().init(applicationContext)
+                enginesReady = true
+                evalJs("window.onEngineStatus && window.onEngineStatus('ready', 'yt-dlp + FFmpeg + aria2c Ready ✓');")
+            } catch (e: Exception) {
+                val msg = e.localizedMessage ?: "Engine init error"
+                evalJs("window.onEngineStatus && window.onEngineStatus('error', ${JSONObject.quote(msg)});")
+            }
+        }.start()
     }
 
     private fun evalJs(js: String) {
@@ -80,8 +132,30 @@ class MainActivity : AppCompatActivity() {
         @JavascriptInterface
         fun analyzeUrl(url: String) {
             Thread {
+                val waitStart = System.currentTimeMillis()
+                while (!enginesReady && System.currentTimeMillis() - waitStart < 15000) {
+                    try { Thread.sleep(200) } catch (_: Exception) {}
+                }
                 val res = LinkAnalyzer.analyze(url)
                 evalJs("window.onAnalyzeResult && window.onAnalyzeResult(${JSONObject.quote(res.toString())});")
+            }.start()
+        }
+
+        @JavascriptInterface
+        fun updateYtDlp() {
+            Thread {
+                try {
+                    val status = YoutubeDL.getInstance().updateYoutubeDL(applicationContext)
+                    val msg = when (status) {
+                        YoutubeDL.UpdateStatus.DONE -> "yt-dlp နောက်ဆုံး Version Update ပြီးပါပြီ ✓"
+                        YoutubeDL.UpdateStatus.ALREADY_UP_TO_DATE -> "yt-dlp က နောက်ဆုံး Version ဖြစ်နေပြီးသားပါ ✓"
+                        else -> "Update စစ်ဆေးပြီးပါပြီ"
+                    }
+                    evalJs("window.onUpdateResult && window.onUpdateResult(true, ${JSONObject.quote(msg)});")
+                } catch (e: Exception) {
+                    val msg = e.localizedMessage ?: "Update မအောင်မြင်ပါ (VPN ဖွင့်ပြီး ထပ်စမ်းပါ)"
+                    evalJs("window.onUpdateResult && window.onUpdateResult(false, ${JSONObject.quote(msg)});")
+                }
             }.start()
         }
 

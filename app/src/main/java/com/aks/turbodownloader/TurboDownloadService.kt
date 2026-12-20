@@ -9,6 +9,8 @@ import android.media.MediaScannerConnection
 import android.os.*
 import android.provider.MediaStore
 import androidx.core.app.NotificationCompat
+import com.yausername.youtubedl_android.YoutubeDL
+import com.yausername.youtubedl_android.YoutubeDLRequest
 import org.json.JSONObject
 import java.io.*
 import java.net.HttpURLConnection
@@ -29,6 +31,7 @@ class TurboDownloadService : Service() {
         const val ACTION_START = "com.aks.turbodownloader.START"
         const val ACTION_CANCEL = "com.aks.turbodownloader.CANCEL"
         const val EXTRA_JOB_JSON = "job_json"
+        private const val YTDLP_PROC_ID = "aks_turbo_ytdlp"
         private const val UA = "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36"
 
         @Volatile var isRunning = false
@@ -51,13 +54,14 @@ class TurboDownloadService : Service() {
         when (intent?.action) {
             ACTION_CANCEL -> {
                 cancelled.set(true)
+                try { YoutubeDL.getInstance().destroyProcessById(YTDLP_PROC_ID) } catch (_: Exception) {}
                 return START_NOT_STICKY
             }
             ACTION_START -> {
                 val json = intent.getStringExtra(EXTRA_JOB_JSON) ?: run { stopSelf(); return START_NOT_STICKY }
                 cancelled.set(false)
                 isRunning = true
-                startForegroundCompat(0, "AKS Turbo Engine စတင်နေပါသည်...")
+                startForegroundCompat(0, "AKS Turbo Engine v2.0 စတင်နေပါသည်...")
                 acquireWakeLock()
                 workerThread = Thread { runJob(JSONObject(json)) }.apply { start() }
             }
@@ -69,9 +73,17 @@ class TurboDownloadService : Service() {
         val url = job.getString("url")
         val fileName = job.optString("fileName", "AKS_Download.mp4")
         val type = job.optString("type", "direct")
-        val threads = job.optInt("threads", 8).coerceIn(1, 16)
+        val threads = job.optInt("threads", 16).coerceIn(1, 16)
         val totalSize = job.optLong("sizeBytes", -1L)
         val multiThread = job.optBoolean("multiThread", false) && threads > 1 && totalSize > 1024 * 1024
+        val useAria2c = job.optBoolean("useAria2c", true)
+        val formatSpec = job.optString("formatSpec", "bestvideo[ext=mp4]+bestaudio[ext=m4a]/best")
+        val isAudio = job.optBoolean("isAudio", false)
+
+        if (type == "ytdlp") {
+            runYtDlpJob(url, formatSpec, isAudio, threads, useAria2c, fileName)
+            return
+        }
 
         val tempDir = File(cacheDir, "turbo_tmp").apply { mkdirs() }
         val tempFile = File(tempDir, "${System.currentTimeMillis()}_$fileName")
@@ -101,6 +113,84 @@ class TurboDownloadService : Service() {
             val msg = if (cancelled.get()) "CANCELLED" else (e.localizedMessage ?: "Download error")
             emitEvent(0, msg, "0 MB/s", true, msg, null, fileName)
         } finally {
+            isRunning = false
+            releaseWakeLock()
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            stopSelf()
+        }
+    }
+
+    private fun runYtDlpJob(
+        url: String,
+        formatSpec: String,
+        isAudio: Boolean,
+        threads: Int,
+        useAria2c: Boolean,
+        displayFileName: String
+    ) {
+        val workDir = File(cacheDir, "ytdl_work_${System.currentTimeMillis()}").apply { mkdirs() }
+        val baseOutName = displayFileName.substringBeforeLast(".").ifBlank { "AKS_Video" }
+        try {
+            val req = YoutubeDLRequest(url).apply {
+                addOption("--no-playlist")
+                addOption("--no-mtime")
+                addOption("--newline")
+                addOption("-o", "${workDir.absolutePath}/$baseOutName.%(ext)s")
+                if (isAudio) {
+                    addOption("-f", "bestaudio/best")
+                    addOption("-x")
+                    addOption("--audio-format", "mp3")
+                    addOption("--audio-quality", "0")
+                } else {
+                    addOption("-f", formatSpec)
+                    addOption("--merge-output-format", "mp4")
+                }
+                if (useAria2c) {
+                    addOption("--downloader", "libaria2c.so")
+                    addOption("--external-downloader-args", "aria2c:\"-x $threads -s $threads -k 1M\"")
+                } else {
+                    addOption("--concurrent-fragments", threads.toString())
+                }
+            }
+
+            val engineLbl = if (useAria2c) "aria2c ${threads}x" else "yt-dlp ${threads}x"
+            updateNotif(1, "$displayFileName (0%)", "$engineLbl ချိတ်ဆက်နေသည်...")
+            emitEvent(1, "$engineLbl ချိတ်ဆက်နေသည်...", "", false, null, null, displayFileName)
+
+            YoutubeDL.getInstance().execute(req, YTDLP_PROC_ID) { progress, etaInSeconds, line ->
+                if (!cancelled.get()) {
+                    val pct = if (progress >= 0f) progress.toInt().coerceIn(0, 99) else 0
+                    val etaTxt = if (etaInSeconds > 0) " • ETA ${etaInSeconds}s" else ""
+                    val cleanLine = (line ?: "").trim().take(70)
+                    val status = if (cleanLine.isNotEmpty()) "$engineLbl$etaTxt • $cleanLine" else "$engineLbl • $pct%$etaTxt"
+                    updateNotif(pct, "$displayFileName ($pct%)", status)
+                    emitEvent(pct, status, "", false, null, null, displayFileName)
+                }
+            }
+
+            if (cancelled.get()) {
+                emitEvent(0, "Download ပယ်ဖျက်လိုက်ပါပြီ", "", true, "CANCELLED", null, displayFileName)
+            } else {
+                val produced = workDir.listFiles()
+                    ?.filter { it.isFile && !it.name.endsWith(".part") && !it.name.endsWith(".aria2") }
+                    ?.maxByOrNull { it.length() }
+
+                if (produced == null || !produced.exists()) {
+                    throw IOException("Download ဖိုင် မတွေ့ပါ (aria2c ကို ခဏပိတ်ပြီး ထပ်စမ်းကြည့်ပါ)")
+                }
+
+                emitEvent(99, "ဖုန်း Download folder ထဲ သိမ်းနေသည်...", "", false, null, null, produced.name)
+                val savedPath = saveToDownloads(produced, produced.name)
+                val finalSize = LinkAnalyzer.formatBytes(produced.length())
+                showDoneNotif(produced.name, "$savedPath ($finalSize)")
+                emitEvent(100, "ပြီးဆုံးပါပြီ ($finalSize)", "", true, null, savedPath, produced.name)
+            }
+        } catch (e: Exception) {
+            val rawMsg = if (cancelled.get()) "CANCELLED" else (e.localizedMessage ?: "Download error")
+            val msg = if (rawMsg == "CANCELLED") "CANCELLED" else rawMsg.lines().lastOrNull { it.isNotBlank() }?.take(140) ?: rawMsg.take(140)
+            emitEvent(0, msg, "", true, msg, null, displayFileName)
+        } finally {
+            workDir.deleteRecursively()
             isRunning = false
             releaseWakeLock()
             stopForeground(STOP_FOREGROUND_REMOVE)
@@ -162,7 +252,7 @@ class TurboDownloadService : Service() {
                 conn.inputStream.use { ins ->
                     RandomAccessFile(outFile, "rw").use { raf ->
                         raf.seek(curPos)
-                        val buf = ByteArray(131072) // 128KB per thread
+                        val buf = ByteArray(131072)
                         while (!cancelled.get() && curPos <= end) {
                             val r = ins.read(buf)
                             if (r <= 0) break
@@ -377,6 +467,7 @@ class TurboDownloadService : Service() {
             fileName.endsWith(".ts", true) -> "video/mp2t"
             fileName.endsWith(".mkv", true) -> "video/x-matroska"
             fileName.endsWith(".mp3", true) -> "audio/mpeg"
+            fileName.endsWith(".m4a", true) -> "audio/mp4"
             else -> "application/octet-stream"
         }
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -421,7 +512,7 @@ class TurboDownloadService : Service() {
     }
 
     private fun startForegroundCompat(pct: Int, text: String) {
-        val n = buildNotif(pct, "AKS Turbo Downloader", text)
+        val n = buildNotif(pct, "AKS Turbo Downloader v2.0", text)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             startForeground(NOTIF_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
         } else {
