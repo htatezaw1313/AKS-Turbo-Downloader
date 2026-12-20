@@ -1,0 +1,2 @@
+-keep class com.aks.turbodownloader.** { *; }
+-keepattributes JavascriptInterface

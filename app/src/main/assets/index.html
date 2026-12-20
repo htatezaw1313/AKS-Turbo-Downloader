@@ -1,0 +1,319 @@
+<!DOCTYPE html>
+<html lang="my">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1.0,maximum-scale=1.0,user-scalable=no" />
+<title>AKS Turbo Downloader</title>
+<style>
+  :root {
+    --bg: #0A0C12;
+    --panel: #131722;
+    --card: #1A2030;
+    --border: #273047;
+    --text: #F4F7FC;
+    --muted: #8E9AB5;
+    --cyan: #00D4FF;
+    --blue: #0A84FF;
+    --yellow: #FFD60A;
+    --green: #32D74B;
+    --danger: #FF453A;
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body {
+    margin: 0; padding: 0; width: 100%; height: 100%;
+    background: var(--bg); color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Noto Sans Myanmar", Roboto, sans-serif;
+    overflow-x: hidden;
+  }
+  .wrap { max-width: 600px; margin: 0 auto; padding: 16px 14px 40px; }
+  .header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; }
+  .title { font-size: 21px; font-weight: 900; letter-spacing: -0.3px; }
+  .badge {
+    font-size: 11px; font-weight: 800; color: var(--cyan);
+    background: rgba(0,212,255,0.12); border: 1px solid rgba(0,212,255,0.35);
+    padding: 4px 10px; border-radius: 999px;
+  }
+  .card {
+    background: var(--panel); border: 1px solid var(--border);
+    border-radius: 16px; padding: 14px; margin-bottom: 14px;
+  }
+  .lbl { font-size: 12px; color: var(--muted); font-weight: 700; margin-bottom: 8px; display: block; }
+  .url-input {
+    width: 100%; background: var(--card); border: 1px solid var(--border);
+    color: var(--text); border-radius: 12px; padding: 12px; font-size: 14px; outline: none;
+  }
+  .row { display: flex; gap: 8px; align-items: center; margin-top: 10px; }
+  .btn {
+    border: none; border-radius: 11px; padding: 11px 14px; font-size: 13px; font-weight: 800;
+    cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  }
+  .btn-primary { background: linear-gradient(135deg, var(--blue), #00A8E8); color: #fff; flex: 1; }
+  .btn-ghost { background: var(--card); border: 1px solid var(--border); color: var(--text); }
+  .btn-danger { background: rgba(255,69,58,0.14); border: 1px solid var(--danger); color: var(--danger); }
+
+  .thread-row { display: flex; gap: 6px; margin-top: 6px; }
+  .t-pill {
+    flex: 1; background: var(--card); border: 1px solid var(--border); color: var(--muted);
+    padding: 8px 4px; border-radius: 10px; font-size: 12px; font-weight: 800; cursor: pointer; text-align: center;
+  }
+  .t-pill.active { background: rgba(0,212,255,0.18); border-color: var(--cyan); color: var(--cyan); }
+
+  .qual-list { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
+  .qual-item {
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    background: var(--card); border: 1.5px solid var(--border); border-radius: 12px; padding: 11px 12px;
+  }
+  .qual-item.selected { border-color: var(--yellow); background: rgba(255,214,10,0.07); }
+  .q-name { font-size: 14px; font-weight: 800; color: #fff; }
+  .q-sub { font-size: 11px; color: var(--muted); margin-top: 3px; }
+  .q-dl {
+    background: var(--yellow); color: #111; border: none; border-radius: 9px;
+    padding: 8px 13px; font-size: 12px; font-weight: 900; cursor: pointer; flex-shrink: 0;
+  }
+
+  .prog-bar-bg {
+    width: 100%; height: 10px; border-radius: 999px; background: #0E121B;
+    overflow: hidden; margin: 10px 0 8px; border: 1px solid var(--border);
+  }
+  .prog-bar-fill {
+    height: 100%; width: 0%; background: linear-gradient(90deg, var(--blue), var(--cyan), var(--yellow));
+    transition: width 0.25s ease;
+  }
+  .hist-item {
+    background: var(--card); border: 1px solid var(--border); border-radius: 12px;
+    padding: 10px 12px; margin-top: 8px;
+  }
+  .hist-name { font-size: 13px; font-weight: 700; word-break: break-all; }
+  .hist-path { font-size: 11px; color: var(--green); margin-top: 3px; }
+  .toast {
+    position: fixed; top: 14px; left: 50%; transform: translateX(-50%);
+    background: #1B2335; border: 1px solid var(--cyan); color: #fff;
+    padding: 8px 16px; border-radius: 999px; font-size: 12px; font-weight: 700;
+    display: none; z-index: 99; white-space: nowrap;
+  }
+</style>
+</head>
+<body>
+<div id="toast" class="toast"></div>
+
+<div class="wrap">
+  <div class="header">
+    <div>
+      <div class="title">AKS Turbo Downloader</div>
+      <div style="font-size:11px;color:var(--muted);margin-top:2px;">16-Thread Multi-Connection • Direct & HLS Quality Picker</div>
+    </div>
+    <div class="badge">⚡ 16x Turbo</div>
+  </div>
+
+  <!-- URL INPUT CARD -->
+  <div class="card">
+    <span class="lbl">Direct Video / File Link သို့မဟုတ် .m3u8 Stream Link ထည့်ပါ</span>
+    <input id="urlIn" class="url-input" placeholder="https://example.com/video.mp4 or master.m3u8" />
+
+    <div style="margin-top:12px;">
+      <span class="lbl">Download Speed Threads (ပြိုင်တူဆွဲမည့် လိုင်းအရေအတွက်)</span>
+      <div class="thread-row">
+        <button class="t-pill" onclick="setThreads(4, this)">4x</button>
+        <button class="t-pill active" onclick="setThreads(8, this)">8x (Fast)</button>
+        <button class="t-pill" onclick="setThreads(12, this)">12x</button>
+        <button class="t-pill" onclick="setThreads(16, this)">16x (Max ⚡)</button>
+      </div>
+    </div>
+
+    <div class="row">
+      <button class="btn btn-ghost" onclick="pasteFromClipboard()">📋 Paste</button>
+      <button class="btn btn-primary" id="analyzeBtn" onclick="analyzeLink()">🔍 Quality စစ်ဆေးမည်</button>
+    </div>
+  </div>
+
+  <!-- QUALITY SELECTOR CARD -->
+  <div class="card" id="qualCard" style="display:none">
+    <div style="display:flex;justify-content:space-between;align-items:center;">
+      <span class="lbl" style="margin:0;color:var(--yellow)" id="qualTitle">Quality ရွေးချယ်ပါ</span>
+      <span style="font-size:11px;color:var(--cyan)" id="qualTypeBadge">Direct</span>
+    </div>
+    <div id="qualList" class="qual-list"></div>
+  </div>
+
+  <!-- ACTIVE DOWNLOAD PROGRESS CARD -->
+  <div class="card" id="activeCard" style="display:none;border-color:var(--cyan)">
+    <div style="display:flex;justify-content:space-between;align-items:center;">
+      <div style="font-size:13px;font-weight:800;color:#fff;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:72%" id="dlFileName">Downloading...</div>
+      <div style="font-size:16px;font-weight:900;color:var(--yellow)" id="dlPct">0%</div>
+    </div>
+    <div class="prog-bar-bg"><div class="prog-bar-fill" id="dlBar"></div></div>
+    <div style="font-size:11px;color:var(--muted)" id="dlStatus">Preparing...</div>
+    <div class="row">
+      <button class="btn btn-ghost" style="flex:1" onclick="minimizeApp()">⬇ Background ထားမည်</button>
+      <button class="btn btn-danger" onclick="cancelDownload()">✕ Cancel</button>
+    </div>
+  </div>
+
+  <!-- COMPLETED HISTORY CARD -->
+  <div class="card">
+    <div style="display:flex;justify-content:space-between;align-items:center;">
+      <span class="lbl" style="margin:0">DOWNLOAD HISTORY (Download/AKS_Downloads)</span>
+      <button class="btn btn-ghost" style="padding:4px 8px;font-size:11px" onclick="clearHistory()">Clear</button>
+    </div>
+    <div id="histList"></div>
+  </div>
+</div>
+
+<script>
+const hasNative = () => typeof window.TurboBridge !== 'undefined';
+let selectedThreads = 8;
+let currentOptions = [];
+let historyItems = JSON.parse(localStorage.getItem('aks_turbo_history') || '[]');
+
+function toast(msg) {
+  const t = document.getElementById('toast');
+  t.textContent = msg;
+  t.style.display = 'block';
+  clearTimeout(t._tm);
+  t._tm = setTimeout(() => t.style.display = 'none', 2400);
+}
+
+function setThreads(n, btn) {
+  selectedThreads = n;
+  document.querySelectorAll('.t-pill').forEach(b => b.classList.remove('active'));
+  if (btn) btn.classList.add('active');
+}
+
+async function pasteFromClipboard() {
+  try {
+    const txt = await navigator.clipboard.readText();
+    if (txt) document.getElementById('urlIn').value = txt.trim();
+  } catch (_) {
+    toast('URL အကွက်ထဲ ဖိထားပြီး Paste လုပ်ပါ');
+  }
+}
+
+function analyzeLink() {
+  const url = (document.getElementById('urlIn').value || '').trim();
+  if (!url) return toast('Link အရင်ထည့်ပါ');
+  const btn = document.getElementById('analyzeBtn');
+  btn.textContent = '⏳ စစ်ဆေးနေသည်...';
+  btn.disabled = true;
+  document.getElementById('qualCard').style.display = 'none';
+
+  if (hasNative()) {
+    window.TurboBridge.analyzeUrl(url);
+  } else {
+    btn.textContent = '🔍 Quality စစ်ဆေးမည်';
+    btn.disabled = false;
+    toast('APK Install တင်ပြီးမှ အလုပ်လုပ်ပါမယ်');
+  }
+}
+
+window.onAnalyzeResult = function(jsonStr) {
+  const btn = document.getElementById('analyzeBtn');
+  btn.textContent = '🔍 Quality စစ်ဆေးမည်';
+  btn.disabled = false;
+
+  const res = JSON.parse(jsonStr);
+  if (!res.ok) {
+    toast(res.error || 'Link စစ်ဆေး၍မရပါ');
+    return;
+  }
+
+  currentOptions = res.options || [];
+  document.getElementById('qualTitle').textContent = res.title || 'Quality ရွေးချယ်ပါ';
+  document.getElementById('qualTypeBadge').textContent = res.isHls ? 'HLS Multi-Quality' : 'Direct File';
+  const list = document.getElementById('qualList');
+  list.innerHTML = currentOptions.map((o, idx) => `
+    <div class="qual-item">
+      <div style="min-width:0;flex:1">
+        <div class="q-name">${escapeHtml(o.label)}</div>
+        <div class="q-sub">${escapeHtml(o.subLabel)}</div>
+      </div>
+      <button class="q-dl" onclick="startSelectedDownload(${idx})">⬇ Download</button>
+    </div>
+  `).join('');
+  document.getElementById('qualCard').style.display = 'block';
+};
+
+function startSelectedDownload(idx) {
+  const opt = currentOptions[idx];
+  if (!opt) return;
+  const job = {
+    url: opt.url,
+    fileName: opt.fileName,
+    type: opt.type,
+    sizeBytes: opt.sizeBytes,
+    multiThread: opt.multiThread,
+    threads: selectedThreads
+  };
+  document.getElementById('activeCard').style.display = 'block';
+  document.getElementById('dlFileName').textContent = opt.fileName;
+  document.getElementById('dlPct').textContent = '0%';
+  document.getElementById('dlBar').style.width = '0%';
+  document.getElementById('dlStatus').textContent = selectedThreads + 'x Threads စတင်ချိတ်ဆက်နေသည်...';
+
+  if (hasNative()) {
+    window.TurboBridge.startDownload(JSON.stringify(job));
+  }
+}
+
+window.onDownloadEvent = function(jsonStr) {
+  const ev = JSON.parse(jsonStr);
+  document.getElementById('activeCard').style.display = 'block';
+  document.getElementById('dlFileName').textContent = ev.fileName || 'Downloading...';
+  document.getElementById('dlPct').textContent = (ev.pct || 0) + '%';
+  document.getElementById('dlBar').style.width = (ev.pct || 0) + '%';
+  document.getElementById('dlStatus').textContent = ev.status || '';
+
+  if (ev.done) {
+    if (ev.error) {
+      toast(ev.error === 'CANCELLED' ? 'Download ပယ်ဖျက်ပြီး' : 'Error: ' + ev.error);
+    } else {
+      toast('✅ Download ပြီးဆုံးပါပြီ!');
+      historyItems.unshift({
+        name: ev.fileName,
+        path: ev.savedPath || 'Download/AKS_Downloads',
+        time: new Date().toLocaleTimeString()
+      });
+      localStorage.setItem('aks_turbo_history', JSON.stringify(historyItems.slice(0, 30)));
+      renderHistory();
+    }
+    setTimeout(() => {
+      document.getElementById('activeCard').style.display = 'none';
+    }, 2500);
+  }
+};
+
+function cancelDownload() {
+  if (hasNative()) window.TurboBridge.cancelDownload();
+}
+
+function minimizeApp() {
+  if (hasNative()) window.TurboBridge.minimizeApp();
+}
+
+function clearHistory() {
+  historyItems = [];
+  localStorage.removeItem('aks_turbo_history');
+  renderHistory();
+}
+
+function renderHistory() {
+  const el = document.getElementById('histList');
+  if (!historyItems.length) {
+    el.innerHTML = `<div style="font-size:12px;color:var(--muted);padding:14px 0;text-align:center;">Download ဆွဲထားသော ဖိုင်မရှိသေးပါ</div>`;
+    return;
+  }
+  el.innerHTML = historyItems.map(h => `
+    <div class="hist-item">
+      <div class="hist-name">✓ ${escapeHtml(h.name)}</div>
+      <div class="hist-path">${escapeHtml(h.path)} • ${h.time}</div>
+    </div>
+  `).join('');
+}
+
+function escapeHtml(s) {
+  return String(s).replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
+}
+
+renderHistory();
+</script>
+</body>
+</html>
