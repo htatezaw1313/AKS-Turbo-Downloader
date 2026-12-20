@@ -111,8 +111,8 @@ object LinkAnalyzer {
             }
             if (line.startsWith("#EXT-X-STREAM-INF:")) {
                 val attrs = line.removePrefix("#EXT-X-STREAM-INF:")
-                val res = Regex("RESOLUTION=(\d+x\d+)").find(attrs)?.groupValues?.get(1) ?: ""
-                val bw = Regex("BANDWIDTH=(\d+)").find(attrs)?.groupValues?.get(1)?.toLongOrNull() ?: 0L
+                val res = Regex("RESOLUTION=(\\d+x\\d+)").find(attrs)?.groupValues?.get(1) ?: ""
+                val bw = Regex("BANDWIDTH=(\\d+)").find(attrs)?.groupValues?.get(1)?.toLongOrNull() ?: 0L
                 var nextIdx = i + 1
                 while (nextIdx < lines.size && (lines[nextIdx].trim().isEmpty() || lines[nextIdx].trim().startsWith("#"))) {
                     nextIdx++
@@ -195,7 +195,7 @@ object LinkAnalyzer {
     }
 
     private fun guessFileName(urlStr: String, disposition: String, mime: String): String {
-        val cdMatch = Regex("filename="?([^";]+)"?").find(disposition)
+        val cdMatch = Regex("""filename="?([^";]+)"?""").find(disposition)
         if (cdMatch != null) {
             return sanitize(cdMatch.groupValues[1])
         }
@@ -216,7 +216,7 @@ object LinkAnalyzer {
     }
 
     private fun sanitize(name: String): String =
-        name.replace(Regex("[^a-zA-Z0-9._\-() ]"), "_").take(90).ifBlank { "AKS_Download.mp4" }
+        name.replace(Regex("[^a-zA-Z0-9._\\-() ]"), "_").take(90).ifBlank { "AKS_Download.mp4" }
 
     fun formatBytes(bytes: Long): String {
         if (bytes < 0) return "Unknown"
